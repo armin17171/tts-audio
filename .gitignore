@@ -1,0 +1,24 @@
+# Modelli vocali scaricati (cache, non vanno nel repo)
+models/
+*.onnx
+*.onnx.json
+
+# Output audio generati
+output/
+*.wav
+*.mp3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
