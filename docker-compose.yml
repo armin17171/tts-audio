@@ -1,0 +1,13 @@
+services:
+  tts:
+    build: .
+    container_name: tts-audio
+    ports:
+      - "8000:8000"
+    volumes:
+      # I modelli vocali scaricati restano qui: niente ri-download a ogni avvio.
+      - models:/models
+    restart: unless-stopped
+
+volumes:
+  models:

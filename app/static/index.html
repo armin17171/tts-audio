@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🔊 tts-audio — Testo in audio</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --accent:#38bdf8; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 1.6rem; margin: 8px 0 4px; }
+  p.sub { color: var(--muted); margin-top: 0; }
+  .card { background: var(--card); border-radius: 14px; padding: 18px; margin-top: 18px;
+          box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+  label { display:block; font-weight:600; margin: 12px 0 6px; }
+  textarea { width:100%; min-height: 200px; resize: vertical; border-radius: 10px;
+             border:1px solid #334155; background:#0b1220; color:var(--text);
+             padding:12px; font-size: 1rem; line-height:1.5; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width: 200px; }
+  select, input[type=file] { width:100%; padding:10px; border-radius:10px;
+             border:1px solid #334155; background:#0b1220; color:var(--text); font-size:1rem; }
+  .hint { color: var(--muted); font-size:.85rem; margin-top:4px; }
+  button { margin-top:16px; width:100%; padding:14px; font-size:1.05rem; font-weight:700;
+           border:none; border-radius:12px; background: var(--accent); color:#06283d;
+           cursor:pointer; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .progress { height:14px; background:#0b1220; border-radius:8px; overflow:hidden;
+              margin-top:14px; border:1px solid #334155; }
+  .bar { height:100%; width:0%; background: linear-gradient(90deg,#38bdf8,#818cf8);
+         transition: width .3s; }
+  .status { margin-top:8px; color: var(--muted); font-size:.95rem; min-height: 1.2em; }
+  .status.err { color:#fca5a5; }
+  audio { width:100%; margin-top:14px; }
+  .dl { display:inline-block; margin-top:12px; color:var(--accent); font-weight:600; text-decoration:none; }
+  .hidden { display:none; }
+  .count { color: var(--muted); font-size:.85rem; text-align:right; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔊 Da testo a audio</h1>
+  <p class="sub">Incolla un testo (anche un libro intero), scegli la voce e ottieni un MP3.</p>
+
+  <div class="card">
+    <label for="text">Testo</label>
+    <textarea id="text" placeholder="Incolla qui il tuo testo, oppure carica un file .txt qui sotto…"></textarea>
+    <div class="count"><span id="count">0</span> caratteri</div>
+
+    <label for="file">…oppure carica un file di testo (.txt)</label>
+    <input type="file" id="file" accept=".txt,text/plain">
+
+    <div class="row">
+      <div>
+        <label for="lang">Lingua</label>
+        <select id="lang"><option>Carico le lingue…</option></select>
+      </div>
+      <div>
+        <label for="voice">Voce</label>
+        <select id="voice"></select>
+        <div class="hint" id="voiceHint"></div>
+      </div>
+    </div>
+
+    <button id="go" disabled>Genera audio</button>
+
+    <div id="progressWrap" class="hidden">
+      <div class="progress"><div class="bar" id="bar"></div></div>
+      <div class="status" id="status"></div>
+    </div>
+
+    <div id="result" class="hidden">
+      <audio id="player" controls></audio>
+      <a id="download" class="dl" download="audio.mp3">⬇️ Scarica l'MP3</a>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let voicesData = [];
+
+function langLabel(v) {
+  const native = v.language_native || v.language_english || v.language_code;
+  return v.country ? `${native} — ${v.country}` : native;
+}
+
+async function loadVoices() {
+  try {
+    const res = await fetch("/api/voices");
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    voicesData = data.voices || [];
+    buildLangSelect();
+  } catch (e) {
+    $("lang").innerHTML = `<option>Errore nel caricare le voci</option>`;
+    setStatus("Impossibile caricare il catalogo voci: " + e.message, true);
+  }
+}
+
+function buildLangSelect() {
+  // Raggruppa per codice lingua (es. it_IT, en_US, en_GB)
+  const byCode = {};
+  for (const v of voicesData) {
+    (byCode[v.language_code] ||= []).push(v);
+  }
+  const codes = Object.keys(byCode).sort((a, b) => {
+    const la = byCode[a][0], lb = byCode[b][0];
+    return (la.language_english || a).localeCompare(lb.language_english || b);
+  });
+  const sel = $("lang");
+  sel.innerHTML = "";
+  for (const code of codes) {
+    const opt = document.createElement("option");
+    opt.value = code;
+    opt.textContent = langLabel(byCode[code][0]);
+    sel.appendChild(opt);
+  }
+  // Default: italiano se presente
+  if (byCode["it_IT"]) sel.value = "it_IT";
+  buildVoiceSelect();
+  $("go").disabled = false;
+}
+
+function buildVoiceSelect() {
+  const code = $("lang").value;
+  const list = voicesData.filter(v => v.language_code === code)
+                         .sort((a, b) => a.name.localeCompare(b.name));
+  const sel = $("voice");
+  sel.innerHTML = "";
+  for (const v of list) {
+    const opt = document.createElement("option");
+    opt.value = v.key;
+    opt.textContent = `${v.name} (${v.quality})` + (v.downloaded ? " ✓" : "");
+    sel.appendChild(opt);
+  }
+  updateVoiceHint();
+}
+
+function updateVoiceHint() {
+  const v = voicesData.find(x => x.key === $("voice").value);
+  if (!v) { $("voiceHint").textContent = ""; return; }
+  $("voiceHint").textContent = v.downloaded
+    ? "Voce già scaricata."
+    : "La voce verrà scaricata al primo utilizzo (serve internet una volta).";
+}
+
+function setStatus(msg, isErr=false) {
+  const s = $("status");
+  s.textContent = msg;
+  s.classList.toggle("err", isErr);
+}
+
+function setProgress(pct) { $("bar").style.width = (pct || 0) + "%"; }
+
+async function generate() {
+  const text = $("text").value.trim();
+  const voice = $("voice").value;
+  if (!text) { setStatus("Inserisci del testo.", true); return; }
+  if (!voice) { setStatus("Scegli una voce.", true); return; }
+
+  $("go").disabled = true;
+  $("result").classList.add("hidden");
+  $("progressWrap").classList.remove("hidden");
+  setProgress(0);
+  setStatus("Avvio…");
+
+  let jobId;
+  try {
+    const res = await fetch("/api/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, voice }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    jobId = (await res.json()).job_id;
+  } catch (e) {
+    setStatus("Errore nell'avvio: " + e.message, true);
+    $("go").disabled = false;
+    return;
+  }
+
+  const poll = setInterval(async () => {
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      if (!res.ok) throw new Error(await res.text());
+      const job = await res.json();
+      setProgress(job.progress);
+      setStatus(job.message || "");
+      if (job.state === "done") {
+        clearInterval(poll);
+        const url = `/api/jobs/${jobId}/audio`;
+        $("player").src = url;
+        $("download").href = url;
+        $("result").classList.remove("hidden");
+        $("go").disabled = false;
+        // Aggiorna lo stato "scaricata" della voce
+        loadVoices();
+      } else if (job.state === "error") {
+        clearInterval(poll);
+        setStatus(job.message || "Errore", true);
+        $("go").disabled = false;
+      }
+    } catch (e) {
+      clearInterval(poll);
+      setStatus("Errore nel controllo dello stato: " + e.message, true);
+      $("go").disabled = false;
+    }
+  }, 700);
+}
+
+// Eventi
+$("text").addEventListener("input", () => { $("count").textContent = $("text").value.length; });
+$("lang").addEventListener("change", buildVoiceSelect);
+$("voice").addEventListener("change", updateVoiceHint);
+$("file").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => { $("text").value = reader.result;
+                          $("count").textContent = $("text").value.length; };
+  reader.readAsText(f);
+});
+$("go").addEventListener("click", generate);
+
+loadVoices();
+</script>
+</body>
+</html>

@@ -55,7 +55,32 @@ tts-audio/
 - `gh` non era installato → installato come binario utente in `~/.local/bin`. Autenticazione via `GH_TOKEN` (token con scope `repo`).
 
 ## Stato attuale
-Vedi [`TODO.md`](./TODO.md) per l'avanzamento puntuale. In fase iniziale: documentazione e setup repo.
+**Funzionante e testato end-to-end.** Vedi [`TODO.md`](./TODO.md) per il dettaglio.
+
+### API (riassunto)
+- `GET /api/voices` → `{voices:[{key,name,quality,language_code,language_native,language_english,country,downloaded}]}`
+- `POST /api/synthesize` (body `{text, voice}`) → `{job_id}`
+- `GET /api/jobs/{id}` → `{state(queued|running|done|error), progress 0-100, message, ready}`
+- `GET /api/jobs/{id}/audio` → MP3 (`audio/mpeg`)
+- `/` → pagina web statica
+
+### Dettagli implementativi confermati dai test
+- Stack risolto in build: `python:3.11-slim`, `piper-tts 1.2.0`, `piper-phonemize 1.1.0`, `onnxruntime 1.26`, `ffmpeg` da apt.
+- Catalogo: 161 voci, 49 lingue (da `voices.json` di HuggingFace, messo in cache nel volume).
+- Sintesi: testo → chunk ~800 caratteri (per frasi) → un WAV per chunk via CLI `piper` → concat con modulo `wave` → MP3 via `ffmpeg` (libmp3lame, qscale 4).
+- Job in thread separato; progresso: 1-15% download voce, 15-90% sintesi chunk, 92% unione, 96% MP3, 100% fine.
+- Persistenza: volume `models` → modelli e `voices.json` sopravvivono al restart (verificato).
+
+### Risultati test (2026-06-11)
+- IT (it_IT-paola-medium): MP3 6,7s valido.
+- EN (en_US-amy-medium): scaricata on-demand e generata.
+- Testo lungo 11.520 caratteri → 15 parti, progresso graduale, MP3 ~9,5 min (4,4 MB).
+- Restart container: modelli ancora in cache, `downloaded=true`, nessun ri-download.
+
+### Possibili migliorie future (non bloccanti)
+- Pulizia automatica dei vecchi MP3 in `/output`.
+- Scelta dello speaker per voci multi-speaker (`num_speakers > 1`).
+- Possibilità di scegliere bitrate/qualità MP3 dall'interfaccia.
 
 ## Promemoria operativi
 - **Tutto va testato davvero** prima di considerarlo fatto (requisito esplicito del proprietario): build immagine + generazione audio reale in più lingue + verifica MP3 e barra di avanzamento.
